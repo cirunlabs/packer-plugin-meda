@@ -220,6 +220,37 @@ jobs:
           MEDA_DISK_SIZE: "3G"
           GITHUB_TOKEN: ${{ secrets.GHCR_PAT || secrets.GITHUB_TOKEN }}
 
+      # Runs before Cleanup (which deletes the VM dirs) so the real VM start
+      # error lands in the job log instead of only "check log: ch.log".
+      - name: Dump VM diagnostics on failure
+        if: failure()
+        run: |
+          section() { echo; echo "===== $* ====="; }
+          for dir in "$HOME"/.meda/vms/*/; do
+            [ -d "$dir" ] || continue
+            section "VM dir: $dir"
+            ls -la "$dir"
+            for f in "$dir"start.sh "$dir"*.log; do
+              [ -f "$f" ] || continue
+              section "$f"
+              cat "$f"
+            done
+          done
+          section "devices"; ls -l /dev/kvm /dev/net/tun || true
+          section "id"; id
+          section "groups"; groups
+          section "lsmod kvm/tun/vhost"; lsmod | grep -E 'kvm|tun|vhost' || true
+          section "cpuinfo vmx/svm count"; grep -c -E 'vmx|svm' /proc/cpuinfo || true
+          section "dmesg tail"; sudo dmesg | tail -100 || true
+          section "cloud-hypervisor"
+          for b in cloud-hypervisor ch-remote; do
+            # meda downloads these into ~/.meda/assets
+            p=$(command -v "$b" || ls "$HOME"/.meda/assets/"$b" 2>/dev/null || true)
+            if [ -n "$p" ]; then "$p" --version || true; else echo "$b: not found"; fi
+          done
+          section "memory"; free -m
+          section "disk"; df -h
+
       - name: Log in to Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
