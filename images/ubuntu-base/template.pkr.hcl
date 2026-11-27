@@ -36,11 +36,11 @@ variable "meda_binary_path" {
 
 source "meda-vm" "ubuntu-base" {
   # VM configuration
-  vm_name           = "ubuntu-base-build"
-  base_image        = "ubuntu-base:latest"
-  memory            = "2G"
-  cpus              = 4
-  disk_size         = "10G"
+  vm_name    = "ubuntu-base-build"
+  base_image = "ubuntu-base:latest"
+  memory     = "2G"
+  cpus       = 4
+  disk_size  = "10G"
 
   # Output configuration
   output_image_name = "ubuntu"
@@ -49,8 +49,8 @@ source "meda-vm" "ubuntu-base" {
   organization      = var.organization
 
   # Push configuration
-  push_to_registry  = var.push_enabled
-  dry_run           = var.dry_run
+  push_to_registry = var.push_enabled
+  dry_run          = var.dry_run
 
   # Use meda binary
   meda_binary = var.meda_binary_path
@@ -63,7 +63,7 @@ source "meda-vm" "ubuntu-base" {
 }
 
 build {
-  name = "ubuntu-base"
+  name    = "ubuntu-base"
   sources = ["source.meda-vm.ubuntu-base"]
 
   # Wait for cloud-init to complete
@@ -78,6 +78,7 @@ build {
   # Install jq
   provisioner "shell" {
     inline = [
+      "sudo systemctl mask --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service",
       "sudo apt-get update",
       "sudo apt-get install -y jq build-essential"
     ]
@@ -168,7 +169,7 @@ build {
   }
 
   post-processor "manifest" {
-    output = "manifest.json"
+    output     = "manifest.json"
     strip_path = true
     custom_data = {
       image_name = "ubuntu-base"
