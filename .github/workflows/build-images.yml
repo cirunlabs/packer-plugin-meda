@@ -207,6 +207,26 @@ jobs:
           # Verify API is running
           curl -f http://127.0.0.1:7777/api/v1/health || exit 1
 
+      # Fail before the build, not after it, when the push token is dead.
+      # Prints only the HTTP status, expiry and scopes, never the token.
+      - name: Check registry push token
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_PAT: ${{ secrets.GHCR_PAT }}
+        run: |
+          if [ -z "$GHCR_PAT" ]; then
+            echo "GHCR_PAT not set; the build will push with GITHUB_TOKEN"
+            exit 0
+          fi
+          headers=$(curl -s -o /dev/null -D - -H "Authorization: token $GHCR_PAT" https://api.github.com/user)
+          status=$(echo "$headers" | awk 'NR==1{print $2}')
+          echo "HTTP status: $status"
+          echo "$headers" | grep -i -E '^(github-authentication-token-expiration|x-oauth-scopes):' || true
+          if [ "$status" != "200" ]; then
+            echo "::error::GHCR_PAT was rejected by GitHub (HTTP $status). Rotate the GHCR_PAT secret."
+            exit 1
+          fi
+
       - name: Validate Packer template
         run: |
           cd images/${{ matrix.image }}
