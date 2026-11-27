@@ -26,7 +26,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAMESPACE: ${{ github.repository_owner }}
-  MEDA_VERSION: v0.3.5
+  MEDA_VERSION: v0.5.1
+  MEDA_SHA256: f5a6e00ff7d1c2889b8fba5374e79f99e54d0abc7bba25685bf2bafeb19b40ad
   PACKER_VERSION: 1.10.0
 
 jobs:
@@ -165,6 +166,7 @@ jobs:
       - name: Download and install Meda
         run: |
           curl -fsSL https://github.com/cirunlabs/meda/releases/download/${{ env.MEDA_VERSION }}/meda_Linux_x86_64.tar.gz -o meda.tar.gz
+          echo "${{ env.MEDA_SHA256 }}  meda.tar.gz" | sha256sum -c -
           tar -xzf meda.tar.gz
           sudo mv meda /usr/local/bin/
           chmod +x /usr/local/bin/meda
