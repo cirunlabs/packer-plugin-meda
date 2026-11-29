@@ -87,10 +87,17 @@ jobs:
               base_sha="${{ github.event.before }}"
             fi
 
+            # images/scripts/ is shared by every image that runs a script from it.
+            scripts_changed=false
+            if ! git diff --quiet "$base_sha" HEAD -- images/scripts/ 2>/dev/null; then
+              scripts_changed=true
+            fi
+
             images=()
             for img in "${SUPPORTED_IMAGES[@]}"; do
               if [ -d "images/$img" ]; then
-                if ! git diff --quiet "$base_sha" HEAD -- "images/$img/" 2>/dev/null; then
+                if ! git diff --quiet "$base_sha" HEAD -- "images/$img/" 2>/dev/null \
+                   || { [ "$scripts_changed" = true ] && grep -q 'scripts/' "images/$img/template.pkr.hcl"; }; then
                   images+=("\"$img\"")
                 fi
               fi

@@ -8,6 +8,7 @@
     "nouveau blacklisted, initramfs rebuilt",
     "nvidia, nvidia_modeset, nvidia_uvm auto-loaded at boot",
     "nvidia-persistenced enabled (headless, no X)",
+    "GitHub Actions runner 2.338.2 at /home/runnerx/actions-runner (unregistered)",
     "GHCR/OCI registry push support"
   ],
   "installed_tools": {
@@ -15,6 +16,9 @@
       "nvidia-driver-580-server",
       "nvidia-utils-580-server",
       "nvidia-smi"
+    ],
+    "ci": [
+      "actions-runner 2.338.2"
     ]
   },
   "vm_requirements": {

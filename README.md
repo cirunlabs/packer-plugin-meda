@@ -159,6 +159,10 @@ source "meda-vm" "automated" {
 | `meda_host` | `"127.0.0.1"` | Remote Meda server |
 | `meda_port` | `7777` | Custom API port |
 
+## Prebuilt CI Images
+
+The `ubuntu-base` and `ubuntu-gpu` images ship the GitHub Actions runner (version set by the `runner_version` variable) at `/home/runnerx/actions-runner`, owned by user `runnerx`. It is not registered: each job runs `config.sh` with its own token, so jobs skip the runner download.
+
 ## Pro Tips
 
 **🔥 Speed up builds**: Use `user_data_file` for cloud-init instead of shell provisioners for system setup.

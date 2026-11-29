@@ -34,6 +34,26 @@ variable "meda_binary_path" {
   description = "Path to the meda binary to use"
 }
 
+# GitHub Actions runner baked into the image. Bump the version and both
+# checksums together, from https://github.com/actions/runner/releases.
+variable "runner_version" {
+  type        = string
+  default     = "2.338.2"
+  description = "GitHub Actions runner version to install"
+}
+
+variable "runner_sha256_x64" {
+  type        = string
+  default     = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+  description = "sha256 of actions-runner-linux-x64-<runner_version>.tar.gz"
+}
+
+variable "runner_sha256_arm64" {
+  type        = string
+  default     = "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945"
+  description = "sha256 of actions-runner-linux-arm64-<runner_version>.tar.gz"
+}
+
 source "meda-vm" "ubuntu-base" {
   # VM configuration
   vm_name    = "ubuntu-base-build"
@@ -131,6 +151,17 @@ build {
       "sudo usermod -aG docker admin",
       "sudo mkdir -p /etc/docker",
       "echo '{\"log-driver\": \"json-file\", \"log-opts\": {\"max-size\": \"10m\", \"max-file\": \"3\"}}' | sudo tee /etc/docker/daemon.json"
+    ]
+  }
+
+  # Bake the GitHub Actions runner (unregistered) so jobs skip the download.
+  provisioner "shell" {
+    script          = "${path.root}/../scripts/install-actions-runner.sh"
+    execute_command = "chmod +x {{ .Path }}; sudo env {{ .Vars }} {{ .Path }}"
+    environment_vars = [
+      "RUNNER_VERSION=${var.runner_version}",
+      "RUNNER_SHA256_X64=${var.runner_sha256_x64}",
+      "RUNNER_SHA256_ARM64=${var.runner_sha256_arm64}",
     ]
   }
 

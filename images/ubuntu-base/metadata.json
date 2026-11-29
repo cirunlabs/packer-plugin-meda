@@ -8,10 +8,14 @@
     "Docker Buildx plugin",
     "Minimal footprint",
     "Aggressive cleanup for smaller image size",
+    "GitHub Actions runner 2.338.2 at /home/runnerx/actions-runner (unregistered)",
     "GHCR/OCI registry push support"
   ],
   "installed_tools": {
-    "container_runtime": ["docker", "docker-compose", "docker-buildx"]
+    "container_runtime": ["docker", "docker-compose", "docker-buildx"],
+    "ci": [
+      "actions-runner 2.338.2"
+    ]
   },
   "vm_requirements": {
     "memory": "2G",
