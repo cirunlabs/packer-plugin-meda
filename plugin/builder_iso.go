@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/hashicorp/hcl/v2/hcldec"
@@ -47,7 +48,7 @@ func (b *ISOBuilder) Run(ctx context.Context, ui packer.Ui, hook packer.Hook) (p
 			Checksum:    d.Checksum,
 			Description: d.Name,
 			ResultKey:   downloadKey(d.Name),
-			Url:         []string{d.URL},
+			Url:         []string{downloadURL(d.URL)},
 		})
 	}
 	steps = append(steps,
@@ -96,3 +97,16 @@ func (b *ISOBuilder) Run(ctx context.Context, ui packer.Ui, hook packer.Hook) (p
 }
 
 func downloadKey(name string) string { return "download:" + name }
+
+// downloadURL asks Packer's downloader to keep archives whole: it would
+// otherwise unpack a .zip, and the guest scripts want the zip itself.
+func downloadURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	q.Set("archive", "false")
+	u.RawQuery = q.Encode()
+	return u.String()
+}

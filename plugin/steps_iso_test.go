@@ -34,3 +34,17 @@ func TestCaptureReturnsWhenAChildKeepsStdoutOpen(t *testing.T) {
 		t.Fatal("a failing command must fail")
 	}
 }
+
+func TestDownloadURLKeepsArchivesWhole(t *testing.T) {
+	cases := map[string]string{
+		"https://example.com/go.zip":               "https://example.com/go.zip?archive=false",
+		"file:///dl/PowerShell-win-x64.zip":        "file:///dl/PowerShell-win-x64.zip?archive=false",
+		"https://example.com/fwlink/?linkid=2&x=y": "https://example.com/fwlink/?archive=false&linkid=2&x=y",
+		"/dl/zstd-win64.zip":                       "/dl/zstd-win64.zip?archive=false",
+	}
+	for in, want := range cases {
+		if got := downloadURL(in); got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
+	}
+}
