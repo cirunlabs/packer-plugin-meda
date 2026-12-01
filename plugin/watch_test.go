@@ -1,0 +1,109 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func newTestWatch() *stageWatch {
+	return newStageWatch(t0, watchLimits{
+		Marker:      "checkpoint: installed",
+		StartBudget: 60 * time.Minute,
+		StageBudget: 5 * time.Minute,
+		Stall:       90 * time.Second,
+	})
+}
+
+func at(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+
+func TestStageWatchScreenChangesKeepInstallAlive(t *testing.T) {
+	w := newTestWatch()
+	// No serial output yet: Windows Setup only draws on the screen.
+	for s, hash := range []string{"a", "b", "c", "d"} {
+		if err := w.Observe(at(80*(s+1)), "", hash); err != nil {
+			t.Fatalf("screen changing every 80s must not fail: %v", err)
+		}
+	}
+}
+
+func TestStageWatchFailsWhenNeitherScreenNorSerialChanges(t *testing.T) {
+	w := newTestWatch()
+	if err := w.Observe(at(10), "", "a"); err != nil {
+		t.Fatal(err)
+	}
+	err := w.Observe(at(101), "", "a")
+	if err == nil || !strings.Contains(err.Error(), "no serial output and no screen change for 1m30s") {
+		t.Fatalf("want a stall error, got %v", err)
+	}
+}
+
+func TestStageWatchOnlySerialCountsOnceTheScriptRuns(t *testing.T) {
+	w := newTestWatch()
+	serial := "meda-setup: start stage prepare\n"
+	if err := w.Observe(at(10), serial, "a"); err != nil {
+		t.Fatal(err)
+	}
+	// The screen keeps changing (a clock, a spinner) but the script is silent.
+	err := w.Observe(at(50), serial, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.Observe(at(101), serial, "c")
+	if err == nil || !strings.Contains(err.Error(), "went quiet for 1m30s") {
+		t.Fatalf("want a quiet-script error, got %v", err)
+	}
+}
+
+func TestStageWatchFailsOnGuestFailureMarker(t *testing.T) {
+	w := newTestWatch()
+	err := w.Observe(at(10), "meda-setup: start\nmeda-setup: FAILED: pnputil exited 1\n", "a")
+	if err == nil || !strings.Contains(err.Error(), "FAILED: pnputil exited 1") {
+		t.Fatalf("want the guest's failure line, got %v", err)
+	}
+}
+
+func TestStageWatchStartBudget(t *testing.T) {
+	w := newStageWatch(t0, watchLimits{Marker: "m", StartBudget: 100 * time.Second, StageBudget: time.Hour, Stall: time.Hour})
+	if err := w.Observe(at(99), "", "a"); err != nil {
+		t.Fatal(err)
+	}
+	err := w.Observe(at(101), "", "b")
+	if err == nil || !strings.Contains(err.Error(), "did not start within 1m40s") {
+		t.Fatalf("want start budget error, got %v", err)
+	}
+}
+
+func TestStageWatchStageBudgetCountsFromScriptStart(t *testing.T) {
+	w := newStageWatch(t0, watchLimits{Marker: "m", StartBudget: time.Hour, StageBudget: 100 * time.Second, Stall: time.Hour})
+	serial := "meda-setup: start\n"
+	if err := w.Observe(at(500), serial, "a"); err != nil {
+		t.Fatal(err)
+	}
+	serial += "step\n"
+	if err := w.Observe(at(599), serial, "a"); err != nil {
+		t.Fatalf("99s after start must be fine: %v", err)
+	}
+	serial += "step\n"
+	err := w.Observe(at(601), serial, "a")
+	if err == nil || !strings.Contains(err.Error(), "not finished within 1m40s") {
+		t.Fatalf("want stage budget error, got %v", err)
+	}
+}
+
+func TestStageWatchExitNeedsTheMarker(t *testing.T) {
+	w := newTestWatch()
+	if err := w.Exited("meda-setup: start\nmeda-setup: checkpoint: installed\n"); err != nil {
+		t.Fatalf("marker present: %v", err)
+	}
+	err := w.Exited("meda-setup: start\n")
+	if err == nil || !strings.Contains(err.Error(), "exited without the 'checkpoint: installed' marker") {
+		t.Fatalf("want missing marker error, got %v", err)
+	}
+	err = w.Exited("meda-setup: checkpoint: installed\nmeda-setup: FAILED: late\n")
+	if err == nil || !strings.Contains(err.Error(), "FAILED: late") {
+		t.Fatalf("a failure line wins over the marker, got %v", err)
+	}
+}
