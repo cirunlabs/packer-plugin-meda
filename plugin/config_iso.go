@@ -48,8 +48,8 @@ type ISOConfig struct {
 
 	// Guest OS of the disk, passed to `meda create-image --os`.
 	GuestOS string `mapstructure:"guest_os"`
-	// Smoke boot under meda: total budget until the guest reports ready,
-	// and the longest silence on its serial console.
+	// Smoke boot under meda: total budget until the guest's sshd answers,
+	// and the longest time with neither serial output nor disk writes.
 	BootTimeout      time.Duration `mapstructure:"boot_timeout"`
 	BootStallTimeout time.Duration `mapstructure:"boot_stall_timeout"`
 	// Boot the smoke-test VM with `meda run --windows-autologon`

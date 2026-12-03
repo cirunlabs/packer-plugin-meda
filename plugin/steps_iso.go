@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -397,10 +398,6 @@ func (s *stepSmokeBoot) Run(ctx context.Context, state multistep.StateBag) multi
 	state.Put("instance_ip", host)
 	c.Comm.SSHHost = host
 	ui.Say(fmt.Sprintf("VM %s is at %s", vm, host))
-	if c.GuestOS != "windows" {
-		return multistep.ActionContinue
-	}
-
 	logPath := filepath.Join(c.MedaVMDir, vm, "ch.log")
 	pidPath := filepath.Join(c.MedaVMDir, vm, "pid")
 	start := time.Now()
@@ -420,16 +417,18 @@ func (s *stepSmokeBoot) Run(ctx context.Context, state multistep.StateBag) multi
 			if !processAlive(pidPath) {
 				return halt(state, fmt.Errorf("cloud-hypervisor of %s exited; last serial lines:\n%s", vm, lastLines(logPath, 40)))
 			}
-			ready, err := w.Observe(now, string(serial))
+			disk := allocatedBytes(filepath.Join(c.MedaVMDir, vm, "rootfs.qcow2"), filepath.Join(c.MedaVMDir, vm, "rootfs.raw"))
+			ready, err := w.Observe(now, bootSample{Serial: string(serial), DiskBytes: disk, SSHPortOpen: tcpOpen(host, c.Comm.SSHPort)})
 			if err != nil {
 				return halt(state, fmt.Errorf("smoke boot of %s: %w; last serial lines:\n%s", vm, err, lastLines(logPath, 40)))
 			}
 			if ready {
-				ui.Say(fmt.Sprintf("Guest ready after %s", now.Sub(start).Round(time.Second)))
+				ui.Say(fmt.Sprintf("sshd answers after %s", now.Sub(start).Round(time.Second)))
 				return multistep.ActionContinue
 			}
 			if now.Sub(lastReport) >= 30*time.Second {
-				ui.Say(fmt.Sprintf("Smoke boot: %s elapsed", now.Sub(start).Round(time.Second)))
+				ui.Say(fmt.Sprintf("Smoke boot: %s elapsed, root disk %d MiB written, last progress %s ago",
+					now.Sub(start).Round(time.Second), disk>>20, now.Sub(w.lastChange).Round(time.Second)))
 				lastReport = now
 			}
 		}
@@ -450,6 +449,27 @@ func captureStdout(ctx context.Context, waitDelay time.Duration, name string, ar
 		err = nil // exited 0; only the leftover pipe was cut
 	}
 	return stdout.String(), err
+}
+
+// allocatedBytes returns the disk space used by the first existing file.
+func allocatedBytes(paths ...string) int64 {
+	for _, p := range paths {
+		var st syscall.Stat_t
+		if syscall.Stat(p, &st) == nil {
+			return st.Blocks * 512
+		}
+	}
+	return 0
+}
+
+// tcpOpen reports whether host:port accepts a TCP connection.
+func tcpOpen(host string, port int) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 2*time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 func processAlive(pidFile string) bool {
@@ -477,6 +497,14 @@ func (s *stepSmokeBoot) Cleanup(state multistep.StateBag) {
 func deleteSmokeVM(state multistep.StateBag, vm string) {
 	c := state.Get("iso_config").(*ISOConfig)
 	ui := state.Get("ui").(packer.Ui)
+	if out, ok := state.GetOk("output_dir"); ok {
+		// Keep the VM's serial log; meda delete removes its directory.
+		dst := filepath.Join(out.(string), "smoke-serial.log")
+		_ = os.Remove(dst)
+		if err := copyFile(filepath.Join(c.MedaVMDir, vm, "ch.log"), dst); err == nil {
+			ui.Say("Serial log of " + vm + " kept in " + dst)
+		}
+	}
 	ui.Say("Deleting VM " + vm)
 	if b, err := exec.Command(c.MedaBinary, "delete", vm).CombinedOutput(); err != nil {
 		ui.Error(fmt.Sprintf("meda delete %s: %v: %s", vm, err, b))

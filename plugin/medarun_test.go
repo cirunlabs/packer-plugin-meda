@@ -26,13 +26,16 @@ func TestRunHostIsTakenFromTheLastJSONObject(t *testing.T) {
 	}
 }
 
-func TestBootWatchReadyAfterGuestSaysSo(t *testing.T) {
+func TestBootWatchReadyOnceSSHAnswers(t *testing.T) {
+	// The image prints no ready line on serial (COM1 belongs to EMS);
+	// sshd accepting connections is the signal, and the login step that
+	// follows proves the user and key.
 	w := newBootWatch(t0, bootLimits{FirstOutput: 2 * time.Minute, Stall: 2 * time.Minute, Budget: 20 * time.Minute})
-	ready, err := w.Observe(at(30), "meda-boot: start\n")
+	ready, err := w.Observe(at(30), bootSample{Serial: "SAC>\n", DiskBytes: 1 << 20})
 	if ready || err != nil {
 		t.Fatalf("not ready yet: %v %v", ready, err)
 	}
-	ready, err = w.Observe(at(90), "meda-boot: start\nmeda-boot: ready\n")
+	ready, err = w.Observe(at(40), bootSample{Serial: "SAC>\n", DiskBytes: 1 << 20, SSHPortOpen: true})
 	if !ready || err != nil {
 		t.Fatalf("want ready: %v %v", ready, err)
 	}
@@ -46,14 +49,13 @@ func TestBootWatchFailures(t *testing.T) {
 		reason string
 	}{
 		{"silent", []string{"", "", ""}, "no serial output within 2m0s"},
-		{"stuck", []string{"x", "x", "x"}, "serial quiet for 2m0s"},
-		{"guest failure", []string{"meda-boot: FAILED: sshd did not start\n"}, "guest reported FAILED: sshd did not start"},
+		{"stuck", []string{"x", "x", "x"}, "no serial output and no disk writes for 2m0s"},
 	}
 	for _, c := range cases {
 		w := newBootWatch(t0, limits)
 		var err error
 		for i, s := range c.steps {
-			if _, err = w.Observe(at(100*i), s); err != nil {
+			if _, err = w.Observe(at(100*i), bootSample{Serial: s}); err != nil {
 				break
 			}
 		}
@@ -69,10 +71,25 @@ func TestBootWatchBudget(t *testing.T) {
 	var err error
 	for s := 0; s <= 110 && err == nil; s += 10 {
 		serial += "."
-		_, err = w.Observe(at(s), serial)
+		_, err = w.Observe(at(s), bootSample{Serial: serial})
 	}
 	if err == nil || !strings.Contains(err.Error(), "not ready within 1m40s") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBootWatchDiskWritesCountAsProgress(t *testing.T) {
+	// After sysprep, Windows sets up devices and runs specialize for
+	// minutes without a serial line, but keeps writing its disk.
+	w := newBootWatch(t0, bootLimits{FirstOutput: 2 * time.Minute, Stall: 2 * time.Minute, Budget: 20 * time.Minute})
+	serial := "[Bds]Booting UEFI Misc Device\n"
+	for i, disk := range []int64{1, 2, 3, 4, 5} {
+		if _, err := w.Observe(at(100*i), bootSample{Serial: serial, DiskBytes: disk << 20}); err != nil {
+			t.Fatalf("disk growing at %ds: %v", 100*i, err)
+		}
+	}
+	if _, err := w.Observe(at(621), bootSample{Serial: serial, DiskBytes: 5 << 20}); err == nil {
+		t.Fatal("no serial and no disk writes for over 2m must fail")
 	}
 }
 
@@ -100,3 +117,4 @@ func TestMemoryMB(t *testing.T) {
 		}
 	}
 }
+

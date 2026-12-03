@@ -35,44 +35,44 @@ func runHost(out string) (string, error) {
 	return host, nil
 }
 
-// Serial lines meda's Windows image prints at every boot.
-const (
-	bootReadyLine  = "meda-boot: ready"
-	bootFailedLine = "meda-boot: FAILED"
-)
-
 type bootLimits struct {
 	FirstOutput time.Duration // until the first serial byte
 	Stall       time.Duration // longest serial silence
 	Budget      time.Duration // until the guest reports ready
 }
 
-// bootWatch follows a meda VM's serial console until the guest reports
-// it is ready for SSH, failing fast when it is silent or stuck.
+// bootWatch follows a booting meda VM until its sshd answers, failing
+// fast when the VM shows no progress.
 type bootWatch struct {
 	limits     bootLimits
 	start      time.Time
 	lastChange time.Time
 	size       int
+	disk       int64
 }
 
 func newBootWatch(start time.Time, limits bootLimits) *bootWatch {
 	return &bootWatch{limits: limits, start: start, lastChange: start}
 }
 
-func (w *bootWatch) Observe(now time.Time, serial string) (bool, error) {
-	if i := strings.LastIndex(serial, bootFailedLine); i >= 0 {
-		line := serial[i+len("meda-boot: "):]
-		if j := strings.IndexAny(line, "\r\n"); j >= 0 {
-			line = line[:j]
-		}
-		return false, fmt.Errorf("guest reported %s", line)
-	}
-	if strings.Contains(serial, bootReadyLine) {
+// bootSample is what the host can see of a booting VM.
+type bootSample struct {
+	Serial      string // the VM's serial log so far
+	DiskBytes   int64  // bytes the VM's root disk holds
+	SSHPortOpen bool   // the guest's sshd accepts TCP connections
+}
+
+// Observe records a sample. The guest is ready once sshd answers (the
+// login step that follows proves user and key). New serial output or
+// root-disk writes count as progress: Windows sets up devices and runs
+// specialize after sysprep for minutes without a serial line.
+func (w *bootWatch) Observe(now time.Time, s bootSample) (bool, error) {
+	if s.SSHPortOpen {
 		return true, nil
 	}
-	if len(serial) != w.size {
-		w.size = len(serial)
+	if len(s.Serial) != w.size || s.DiskBytes != w.disk {
+		w.size = len(s.Serial)
+		w.disk = s.DiskBytes
 		w.lastChange = now
 	}
 	switch {
@@ -81,7 +81,7 @@ func (w *bootWatch) Observe(now time.Time, serial string) (bool, error) {
 	case w.size == 0 && now.Sub(w.start) > w.limits.FirstOutput:
 		return false, fmt.Errorf("no serial output within %s", w.limits.FirstOutput)
 	case w.size > 0 && now.Sub(w.lastChange) > w.limits.Stall:
-		return false, fmt.Errorf("serial quiet for %s", w.limits.Stall)
+		return false, fmt.Errorf("no serial output and no disk writes for %s", w.limits.Stall)
 	}
 	return false, nil
 }
