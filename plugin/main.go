@@ -20,6 +20,7 @@ var (
 func main() {
 	pps := plugin.NewSet()
 	pps.RegisterBuilder("vm", new(Builder))
+	pps.RegisterBuilder("iso", new(ISOBuilder))
 	pps.SetVersion(version.NewPluginVersion(Version, VersionPrerelease, ""))
 	err := pps.Run()
 	if err != nil {

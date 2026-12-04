@@ -63,7 +63,19 @@ func (c *Config) Prepare(raws ...interface{}) error {
 		return err
 	}
 
-	// Set defaults
+	c.applyDefaults()
+	errs := c.validateCommon()
+	if c.BaseImage == "" {
+		errs = append(errs, fmt.Errorf("base_image is required"))
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("validation errors: %v", errs)
+	}
+	return nil
+}
+
+// applyDefaults fills the settings every meda builder shares.
+func (c *Config) applyDefaults() {
 	if c.MedaBinary == "" {
 		c.MedaBinary = "meda"
 	}
@@ -89,31 +101,6 @@ func (c *Config) Prepare(raws ...interface{}) error {
 		c.Registry = "ghcr.io"
 	}
 
-	// Validation
-	var errs []error
-
-	if c.VMName == "" {
-		errs = append(errs, fmt.Errorf("vm_name is required"))
-	}
-
-	if c.BaseImage == "" {
-		errs = append(errs, fmt.Errorf("base_image is required"))
-	}
-
-	if c.OutputImageName == "" {
-		errs = append(errs, fmt.Errorf("output_image_name is required"))
-	}
-
-	// Check if meda binary exists if not using API
-	if !c.UseAPI {
-		if _, err := os.Stat(c.MedaBinary); os.IsNotExist(err) {
-			// Try to find meda in PATH
-			if _, err := exec.LookPath(c.MedaBinary); err != nil {
-				errs = append(errs, fmt.Errorf("meda binary not found: %s", c.MedaBinary))
-			}
-		}
-	}
-
 	// Set up communicator defaults
 	if c.Comm.Type == "" {
 		c.Comm.Type = "ssh"
@@ -137,11 +124,29 @@ func (c *Config) Prepare(raws ...interface{}) error {
 	c.Comm.SSHDisableAgentForwarding = true
 
 	// SSH host will be set dynamically in the step
+}
 
-	if len(errs) > 0 {
-		return fmt.Errorf("validation errors: %v", errs)
+// validateCommon checks the settings every meda builder shares.
+func (c *Config) validateCommon() []error {
+	var errs []error
+
+	if c.VMName == "" {
+		errs = append(errs, fmt.Errorf("vm_name is required"))
 	}
 
-	return nil
+	if c.OutputImageName == "" {
+		errs = append(errs, fmt.Errorf("output_image_name is required"))
+	}
+
+	// Check if meda binary exists if not using API
+	if !c.UseAPI {
+		if _, err := os.Stat(c.MedaBinary); os.IsNotExist(err) {
+			// Try to find meda in PATH
+			if _, err := exec.LookPath(c.MedaBinary); err != nil {
+				errs = append(errs, fmt.Errorf("meda binary not found: %s", c.MedaBinary))
+			}
+		}
+	}
+	return errs
 }
 
