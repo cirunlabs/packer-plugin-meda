@@ -104,7 +104,35 @@ func memoryMB(s string) (int, error) {
 // off. A stage with no progress for stall_timeout fails at once with a
 // screenshot and the last serial lines kept in output_directory.
 type stepInstallStages struct {
-	qemu *exec.Cmd
+	qemu       *exec.Cmd
+	removeSock func()
+}
+
+// maxSocketPath stays below the kernel's limit for a unix socket path
+// (108 bytes on Linux, 104 on macOS, including the terminator).
+const maxSocketPath = 100
+
+// qmpSocket returns a path for QEMU's QMP socket inside a new directory
+// only the build user can enter, and a function that removes both. The
+// directory is under the system temp dir, not output_directory: a CI
+// workspace plus output_directory is easily longer than a socket path
+// may be. /tmp is used when the temp dir itself is too long.
+func qmpSocket() (string, func(), error) {
+	var lastErr error
+	for _, base := range []string{os.TempDir(), "/tmp"} {
+		dir, err := os.MkdirTemp(base, "meda-qmp-")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		sock := filepath.Join(dir, "qmp.sock")
+		if len(sock) <= maxSocketPath {
+			return sock, func() { _ = os.RemoveAll(dir) }, nil
+		}
+		_ = os.RemoveAll(dir)
+		lastErr = fmt.Errorf("%s is longer than a unix socket path may be", sock)
+	}
+	return "", nil, fmt.Errorf("no directory for the QMP socket: %w", lastErr)
 }
 
 func (s *stepInstallStages) Run(ctx context.Context, state multistep.StateBag) multistep.StepAction {
@@ -146,6 +174,12 @@ func (s *stepInstallStages) Run(ctx context.Context, state multistep.StateBag) m
 		cd.Downloads[d.Name] = state.Get(downloadKey(d.Name)).(string)
 	}
 
+	sock, removeSock, err := qmpSocket()
+	if err != nil {
+		return halt(state, err)
+	}
+	s.removeSock = removeSock
+
 	prev, prevFmt := "", ""
 	for i, st := range c.Stages {
 		disk, format := filepath.Join(out, fmt.Sprintf("stage-%d-%s.raw", i, st.Name)), "raw"
@@ -169,7 +203,7 @@ func (s *stepInstallStages) Run(ctx context.Context, state multistep.StateBag) m
 			CPUs: c.CPUs, MemoryMB: mem, Code: c.OVMFCode, Vars: vars,
 			Disk: disk, Format: format, CDROMs: append(cdroms, iso),
 			Serial: filepath.Join(out, "serial-"+st.Name+".log"),
-			QMP:    filepath.Join(out, "qmp.sock"),
+			QMP:    sock,
 		}
 		if err := s.runStage(ctx, ui, c, st, vm); err != nil {
 			return halt(state, fmt.Errorf("stage %s: %w", st.Name, err))
@@ -309,11 +343,14 @@ func (s *stepInstallStages) stopQemu() {
 // logs and failure screenshots stay in output_directory.
 func (s *stepInstallStages) Cleanup(state multistep.StateBag) {
 	s.stopQemu()
+	if s.removeSock != nil {
+		s.removeSock()
+	}
 	out, ok := state.GetOk("output_dir")
 	if !ok {
 		return
 	}
-	for _, pat := range []string{"*.raw", "*.qcow2", "*.iso", "vars.fd", "qmp.sock", "screen-now*", "config-*"} {
+	for _, pat := range []string{"*.raw", "*.qcow2", "*.iso", "vars.fd", "screen-now*", "config-*"} {
 		matches, _ := filepath.Glob(filepath.Join(out.(string), pat))
 		for _, m := range matches {
 			_ = os.RemoveAll(m)

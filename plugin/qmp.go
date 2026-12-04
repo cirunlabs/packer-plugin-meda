@@ -17,8 +17,8 @@ import (
 	"time"
 )
 
-// A minimal QMP client. QEMU's QMP socket is a unix socket in the build
-// directory, so nothing listens on the network.
+// A minimal QMP client. QEMU's QMP socket is a unix socket in a private
+// temp directory (see qmpSocket), so nothing listens on the network.
 type qmpConn struct {
 	c net.Conn
 	r *bufio.Reader
