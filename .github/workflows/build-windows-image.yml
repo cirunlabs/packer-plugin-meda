@@ -1,0 +1,175 @@
+name: Build and Push Windows Image
+
+# Builds images/windows-server-2025 with Packer and the meda-iso source:
+# unattended Windows install under QEMU, import into meda, smoke boot over
+# SSH, push to GHCR as <owner>/meda-windows-server-2025:eval-<UTC date>.
+# Kept apart from build-images.yml: it needs QEMU/OVMF, a meda build with
+# Windows guest support and about 1.5 hours.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'images/windows-server-2025/**'
+      - 'plugin/**'
+      - '.github/workflows/build-windows-image.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'images/windows-server-2025/**'
+      - '.github/workflows/build-windows-image.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAMESPACE: ${{ github.repository_owner }}
+  PACKER_VERSION: 1.10.0
+  PACKER_SHA256: a8442e7041db0a7db48f468e353ee07fa6a7b35276ec62f60813c518ca3296c1
+  # meda with Windows guest support (create-image --from-disk --os). No
+  # meda release has it yet; switch to a release + sha256 once one does.
+  MEDA_REPOSITORY: cirunlabs/meda
+  MEDA_COMMIT: a114515aae8831f3f10a316023a4a50f88a59c7c
+
+jobs:
+  build:
+    runs-on: "cirun-runner--${{ github.run_id }}"
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Checkout meda
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: ${{ env.MEDA_REPOSITORY }}
+          ref: ${{ env.MEDA_COMMIT }}
+          path: meda-src
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: plugin/go.mod
+          cache: false
+
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 666 /dev/kvm
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf genisoimage iptables curl jq unzip
+
+      # Cargo.lock pins every crate by checksum; --locked refuses to change it.
+      - name: Build meda
+        working-directory: meda-src
+        run: |
+          command -v rustup >/dev/null || { echo "::error::rustup is not installed on this runner"; exit 1; }
+          rustup set profile minimal
+          rustup toolchain install --no-self-update
+          cargo build --release --locked --bin meda
+          install -m 0755 target/release/meda "$RUNNER_TEMP/meda"
+          "$RUNNER_TEMP/meda" --version
+
+      - name: Install Packer
+        run: |
+          curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o packer.zip
+          echo "${PACKER_SHA256}  packer.zip" | sha256sum -c -
+          unzip -o packer.zip packer -d "$RUNNER_TEMP"
+          rm packer.zip
+          "$RUNNER_TEMP/packer" version
+
+      - name: Build and install the Packer plugin
+        run: |
+          cd plugin
+          go build -o packer-plugin-meda
+          "$RUNNER_TEMP/packer" plugins install --path packer-plugin-meda github.com/cirunlabs/meda
+
+      # Fail before the build, not after it, when the push token is dead.
+      # Prints only the HTTP status, expiry and scopes, never the token.
+      - name: Check registry push token
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_PAT: ${{ secrets.GHCR_PAT }}
+        run: |
+          if [ -z "$GHCR_PAT" ]; then
+            echo "GHCR_PAT not set; the build will push with GITHUB_TOKEN"
+            exit 0
+          fi
+          headers=$(curl -s -o /dev/null -D - -H "Authorization: token $GHCR_PAT" https://api.github.com/user)
+          status=$(echo "$headers" | awk 'NR==1{print $2}')
+          echo "HTTP status: $status"
+          echo "$headers" | grep -i -E '^(github-authentication-token-expiration|x-oauth-scopes):' || true
+          if [ "$status" != "200" ]; then
+            echo "::error::GHCR_PAT was rejected by GitHub (HTTP $status). Rotate the GHCR_PAT secret."
+            exit 1
+          fi
+
+      - name: Image tag
+        id: meta
+        run: |
+          tag="eval-$(date -u +%Y%m%d)"
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            tag="${tag}-dev-$(date -u +%H%M%S)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "full=${REGISTRY}/${IMAGE_NAMESPACE}/meda-windows-server-2025:${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate Packer template
+        working-directory: images/windows-server-2025
+        env:
+          MEDA_BINARY_PATH: ${{ runner.temp }}/meda
+        run: |
+          "$RUNNER_TEMP/packer" validate -var image_tag=${{ steps.meta.outputs.tag }} .
+
+      - name: Build image with Packer
+        working-directory: images/windows-server-2025
+        timeout-minutes: 150
+        env:
+          MEDA_BINARY_PATH: ${{ runner.temp }}/meda
+          GITHUB_TOKEN: ${{ secrets.GHCR_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/packer" build -color=false \
+            -var image_tag=${{ steps.meta.outputs.tag }} \
+            -var push_enabled=${{ github.event_name != 'pull_request' }} \
+            .
+
+      - name: Keep build evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-build-evidence
+          path: |
+            images/windows-server-2025/output-windows-server-2025/*.log
+            images/windows-server-2025/output-windows-server-2025/*.png
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Windows image build"
+            echo ""
+            echo "- **Image**: ${{ steps.meta.outputs.full }}"
+            echo "- **Result**: ${{ job.status }}"
+            echo "- **Pushed**: ${{ github.event_name != 'pull_request' && job.status == 'success' }}"
+            echo "- **Git SHA**: ${{ github.sha }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup
+        if: always()
+        run: |
+          "$RUNNER_TEMP/meda" list --json 2>/dev/null | jq -r '.[].name' | grep -E '^packer-' | xargs -r -I {} "$RUNNER_TEMP/meda" delete {} || true
