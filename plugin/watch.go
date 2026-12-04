@@ -13,6 +13,15 @@ const (
 	setupLinePrefix = "meda-setup: "
 )
 
+// firmwareBootLine is what OVMF prints each time it starts a boot entry.
+const firmwareBootLine = "BdsDxe: starting Boot"
+
+// maxFirmwareBoots is the most boot entry starts a stage may see: an
+// install boots the DVD once and the disk two or three times, every other
+// stage boots once. More than this is a VM restarting in a loop, whose
+// growing serial log must not pass for progress.
+const maxFirmwareBoots = 6
+
 type watchLimits struct {
 	// Marker is the serial line suffix ("meda-setup: <Marker>") the guest
 	// prints right before it powers off at the end of a good stage.
@@ -47,6 +56,9 @@ func newStageWatch(start time.Time, limits watchLimits) *stageWatch {
 func (w *stageWatch) Observe(now time.Time, serial, screenHash string) error {
 	if line := failureLine(serial); line != "" {
 		return fmt.Errorf("guest reported %s", line)
+	}
+	if n := strings.Count(serial, firmwareBootLine); n > maxFirmwareBoots {
+		return fmt.Errorf("boot loop: the build VM restarted %d times in this stage", n)
 	}
 	if len(serial) != w.serialLen {
 		w.serialLen = len(serial)

@@ -107,3 +107,34 @@ func TestStageWatchExitNeedsTheMarker(t *testing.T) {
 		t.Fatalf("a failure line wins over the marker, got %v", err)
 	}
 }
+
+// A VM that restarts over and over prints a new firmware line each time, so
+// its serial log keeps growing; that must not pass for progress.
+func TestStageWatchFailsOnBootLoop(t *testing.T) {
+	w := newTestWatch()
+	disk := "BdsDxe: starting Boot000B \"Windows Boot Manager\" from HD(1,GPT,0,0x800,0x82000)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi\r\n"
+	serial := "BdsDxe: starting Boot0002 \"UEFI QEMU DVD-ROM QM00001 \" from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)\r\n"
+	if err := w.Observe(at(10), serial, "setup"); err != nil {
+		t.Fatal(err)
+	}
+	// A normal install: Windows Setup restarts into the disk a few times.
+	for i := 0; i < 3; i++ {
+		serial += disk
+		if err := w.Observe(at(240+40*i), serial, "setup"); err != nil {
+			t.Fatalf("restart %d of a normal install must not fail: %v", i+1, err)
+		}
+	}
+	// A boot loop: the firmware starts the disk again every 5 s.
+	var err error
+	s := 360
+	for ; s < 3600 && err == nil; s += 5 {
+		serial += disk
+		err = w.Observe(at(s), serial, "setup")
+	}
+	if err == nil || !strings.Contains(err.Error(), "boot loop") {
+		t.Fatalf("want a boot loop error, got %v", err)
+	}
+	if s > 360+60 {
+		t.Fatalf("boot loop reported after %ds of looping, want within a minute", s-360)
+	}
+}
