@@ -43,18 +43,24 @@ func qmpDial(sock string) (*qmpConn, error) {
 }
 
 func (q *qmpConn) run(name string, args any) error {
+	_, err := q.query(name, args)
+	return err
+}
+
+// query sends one command and returns the body of its reply.
+func (q *qmpConn) query(name string, args any) (json.RawMessage, error) {
 	msg := map[string]any{"execute": name}
 	if args != nil {
 		msg["arguments"] = args
 	}
 	b, _ := json.Marshal(msg)
 	if _, err := q.c.Write(append(b, '\n')); err != nil {
-		return err
+		return nil, err
 	}
 	for {
 		line, err := q.r.ReadBytes('\n')
 		if err != nil {
-			return fmt.Errorf("qmp %s: %w", name, err)
+			return nil, fmt.Errorf("qmp %s: %w", name, err)
 		}
 		var reply struct {
 			Return json.RawMessage `json:"return"`
@@ -63,13 +69,13 @@ func (q *qmpConn) run(name string, args any) error {
 			} `json:"error"`
 		}
 		if err := json.Unmarshal(line, &reply); err != nil {
-			return fmt.Errorf("qmp %s: %w", name, err)
+			return nil, fmt.Errorf("qmp %s: %w", name, err)
 		}
 		if reply.Error != nil {
-			return fmt.Errorf("qmp %s: %s", name, reply.Error.Desc)
+			return nil, fmt.Errorf("qmp %s: %s", name, reply.Error.Desc)
 		}
 		if reply.Return != nil {
-			return nil
+			return reply.Return, nil
 		}
 		// An asynchronous event; keep reading.
 	}
@@ -180,3 +186,33 @@ func ppmToPNG(src, dst string) error {
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+// qmpDiskOps returns how many read, write and flush operations the guest
+// has done on all its drives so far: a number that keeps growing while
+// the guest does any disk work, whatever is on its screen.
+func qmpDiskOps(sock string) (int64, error) {
+	q, err := qmpDial(sock)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = q.c.Close() }()
+	raw, err := q.query("query-blockstats", nil)
+	if err != nil {
+		return 0, err
+	}
+	var drives []struct {
+		Stats struct {
+			Read  int64 `json:"rd_operations"`
+			Write int64 `json:"wr_operations"`
+			Flush int64 `json:"flush_operations"`
+		} `json:"stats"`
+	}
+	if err := json.Unmarshal(raw, &drives); err != nil {
+		return 0, fmt.Errorf("qmp query-blockstats: %w", err)
+	}
+	var ops int64
+	for _, d := range drives {
+		ops += d.Stats.Read + d.Stats.Write + d.Stats.Flush
+	}
+	return ops, nil
+}

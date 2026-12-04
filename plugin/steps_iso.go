@@ -101,8 +101,9 @@ func memoryMB(s string) (int, error) {
 // stepInstallStages runs every build stage under QEMU. Each stage boots
 // from a copy-on-write overlay of the previous stage's disk with a fresh
 // config CD, and ends when the guest prints the stage marker and powers
-// off. A stage with no progress for stall_timeout fails at once with a
-// screenshot and the last serial lines kept in output_directory.
+// off. A stage with no progress (serial, screen or disk activity) for
+// stall_timeout fails at once with a screenshot and the last serial lines
+// kept in output_directory.
 type stepInstallStages struct {
 	qemu       *exec.Cmd
 	removeSock func()
@@ -300,11 +301,14 @@ func (s *stepInstallStages) runStage(ctx context.Context, ui packer.Ui, c *ISOCo
 			for _, l := range newLines(serial, &seen) {
 				ui.Say(fmt.Sprintf("[%s serial] %s", st.Name, l))
 			}
-			hash := ""
+			// Screen and disk activity only matter until the guest script
+			// starts; a failed reading counts as "no change".
+			hash, diskOps := "", int64(0)
 			if !bytes.Contains(serial, []byte(setupStartLine)) {
 				hash, _ = qmpScreenHash(vm.QMP, shotTmp)
+				diskOps, _ = qmpDiskOps(vm.QMP)
 			}
-			if err := w.Observe(now, string(serial), hash); err != nil {
+			if err := w.Observe(now, string(serial), hash, diskOps); err != nil {
 				return fail(err)
 			}
 			if now.Sub(lastReport) >= 30*time.Second {

@@ -172,7 +172,7 @@ The `meda-iso` source builds an image that has no meda base image, such as Windo
 3. Boots it once under meda and connects over SSH; provisioners run against this VM as checks.
 4. Deletes that VM and pushes the sealed disk. The booted VM is never captured: its first boot adds a user and an SSH key that must not end up in the image.
 
-A stage fails as soon as neither its serial log nor its screen changes for `stall_timeout` (default 90s), and keeps a screenshot and the serial logs in `output_directory`. Every download needs a `sha256:` checksum; a `url` may be a local `file://` copy. Needs KVM, `qemu-system-x86_64`, `qemu-img`, `genisoimage` and OVMF. `images/windows-server-2025` is the reference template.
+A stage fails as soon as its serial log, its screen and its disk activity all stand still for `stall_timeout` (default 90s), or when the VM restarts in a loop, and keeps a screenshot and the serial logs in `output_directory`. Every download needs a `sha256:` checksum; a `url` may be a local `file://` copy. Needs KVM, `qemu-system-x86_64`, `qemu-img`, `genisoimage` and OVMF. `images/windows-server-2025` is the reference template.
 
 ## Pro Tips
 

@@ -30,14 +30,16 @@ type watchLimits struct {
 	StartBudget time.Duration
 	// StageBudget: time from the script's start until power-off.
 	StageBudget time.Duration
-	// Stall: longest time without progress. Before the script starts,
-	// a screen change counts as progress (Windows Setup draws but
-	// prints nothing); after it starts only new serial output does.
+	// Stall: longest time without progress. Before the script starts, a
+	// screen change or disk activity counts as progress (Windows Setup
+	// draws but prints nothing, and on a slow host it can show an
+	// unchanging screen while it still reads and writes the disk); after
+	// it starts only new serial output does.
 	Stall time.Duration
 }
 
-// stageWatch decides from the build VM's serial log and screen whether a
-// stage is still making progress.
+// stageWatch decides from the build VM's serial log, screen and disk
+// activity whether a stage is still making progress.
 type stageWatch struct {
 	limits      watchLimits
 	start       time.Time
@@ -45,15 +47,17 @@ type stageWatch struct {
 	scriptStart time.Time
 	serialLen   int
 	screen      string
+	diskOps     int64
 }
 
 func newStageWatch(start time.Time, limits watchLimits) *stageWatch {
 	return &stageWatch{limits: limits, start: start, lastChange: start}
 }
 
-// Observe records the serial log and screen hash seen at now. It returns
-// an error as soon as the stage failed or stopped making progress.
-func (w *stageWatch) Observe(now time.Time, serial, screenHash string) error {
+// Observe records the serial log, screen hash and count of disk
+// operations seen at now. It returns an error as soon as the stage failed
+// or stopped making progress.
+func (w *stageWatch) Observe(now time.Time, serial, screenHash string, diskOps int64) error {
 	if line := failureLine(serial); line != "" {
 		return fmt.Errorf("guest reported %s", line)
 	}
@@ -72,11 +76,15 @@ func (w *stageWatch) Observe(now time.Time, serial, screenHash string) error {
 			w.screen = screenHash
 			w.lastChange = now
 		}
+		if diskOps != w.diskOps {
+			w.diskOps = diskOps
+			w.lastChange = now
+		}
 		if now.Sub(w.start) > w.limits.StartBudget {
 			return fmt.Errorf("guest script did not start within %s", w.limits.StartBudget)
 		}
 		if now.Sub(w.lastChange) > w.limits.Stall {
-			return fmt.Errorf("no serial output and no screen change for %s (a dialog waiting for input?)", w.limits.Stall)
+			return fmt.Errorf("no serial output, no screen change and no disk activity for %s (a dialog waiting for input?)", w.limits.Stall)
 		}
 		return nil
 	}

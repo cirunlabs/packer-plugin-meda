@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -81,5 +82,37 @@ func TestQMPErrorIsReported(t *testing.T) {
 	err := qmpPressEnter(sock)
 	if err == nil || err.Error() != "qmp send-key: no keyboard" {
 		t.Fatalf("want the QMP error, got %v", err)
+	}
+}
+
+func TestQMPDiskOpsSumsEveryDrive(t *testing.T) {
+	sock, _ := fakeQMP(t, func(cmd map[string]any) string {
+		if cmd["execute"] == "query-blockstats" {
+			// One line, as QEMU sends every reply.
+			return `{"return": [` +
+				`{"device": "root", "stats": {"rd_operations": 10, "wr_operations": 200, "flush_operations": 3, "rd_bytes": 4096}},` +
+				`{"device": "cd0", "stats": {"rd_operations": 4000, "wr_operations": 0, "flush_operations": 0}},` +
+				`{"node-name": "nameless", "stats": {"rd_operations": 1, "wr_operations": 1, "flush_operations": 1}}]}`
+		}
+		return `{"return": {}}`
+	})
+	got, err := qmpDiskOps(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(10 + 200 + 3 + 4000 + 1 + 1 + 1); got != want {
+		t.Fatalf("disk operations = %d, want %d", got, want)
+	}
+}
+
+func TestQMPDiskOpsReportsAQEMUError(t *testing.T) {
+	sock, _ := fakeQMP(t, func(cmd map[string]any) string {
+		if cmd["execute"] == "query-blockstats" {
+			return `{"error": {"class": "GenericError", "desc": "no block devices"}}`
+		}
+		return `{"return": {}}`
+	})
+	if _, err := qmpDiskOps(sock); err == nil || !strings.Contains(err.Error(), "no block devices") {
+		t.Fatalf("want QEMU's error, got %v", err)
 	}
 }
