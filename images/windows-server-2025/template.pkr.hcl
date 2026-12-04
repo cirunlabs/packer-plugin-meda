@@ -14,8 +14,8 @@
 # the earlier hand-built image) and sshd's host keys are removed right
 # before sysprep, so each VM makes its own.
 #
-# Needs: KVM, qemu-system-x86_64, qemu-img, genisoimage, OVMF, and a meda
-# build with Windows guest support (create-image --from-disk --os).
+# Needs: KVM, qemu-system-x86_64, qemu-img, genisoimage, OVMF, and meda
+# v0.6.0 or newer (Windows guest support: create-image --from-disk --os).
 
 variable "image_name" {
   type    = string

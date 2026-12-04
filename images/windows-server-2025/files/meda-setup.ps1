@@ -612,13 +612,20 @@ function Dump-SysprepLogs {
 if ($answer -match ' ') { throw "sysprep answer file path has a space: $answer" }
 $p = Start-Process C:\Windows\System32\Sysprep\sysprep.exe -PassThru `
     -ArgumentList "/generalize /oobe /quit /quiet /unattend:$answer"
-# Progress: the last line of setupact.log. Any line in setuperr.log is a
-# failure; sysprep would otherwise sit there until the budget runs out.
-# Wait-Step throws on a non-zero exit code.
+# Progress: the last line of setupact.log. Sysprep gave up when its own
+# framework says so in setuperr.log; fail at once on those lines, or it
+# would sit there until the budget runs out. A module can log an error of
+# its own and still succeed (seen on a slow host: "MRTGeneralize:98 - ERROR:
+# Failed ConnectServer", then "Successfully executed
+# 'MRTComponent_Generalize'"): such lines are reported below and left to
+# the two checks that decide, sysprep's exit code (Wait-Step throws on a
+# non-zero one) and the image state.
+$sysprepGaveUp = 'LaunchModule: ?Failure occurred|halting sysprep execution|WinMain: ?Hit failure|SysprepSession::\w+: ?Error|RunPlatformActions: ?Failed'
 try {
     Wait-Step 'sysprep' 900 $p {
-        $err = Get-Content "$panther\setuperr.log" -ErrorAction SilentlyContinue | Select-Object -First 3
-        if ($err) { throw "sysprep errors: $($err -join ' / ')" }
+        $fatal = Get-Content "$panther\setuperr.log" -ErrorAction SilentlyContinue |
+            Select-String -Pattern $sysprepGaveUp | Select-Object -First 3 | ForEach-Object { $_.Line }
+        if ($fatal) { throw "sysprep errors: $($fatal -join ' / ')" }
         (Get-Content "$panther\setupact.log" -Tail 1 -ErrorAction SilentlyContinue) -replace '\s+', ' '
     }
 } catch { Dump-SysprepLogs; throw }
@@ -632,6 +639,8 @@ while (($state = (Get-ItemProperty $stateKey -ErrorAction SilentlyContinue).Imag
     }
     Start-Sleep -Seconds 1
 }
+Get-Content "$panther\setuperr.log" -ErrorAction SilentlyContinue | Select-Object -First 5 |
+    ForEach-Object { Log ("sysprep logged an error but resealed: " + ($_ -replace '\s+', ' ')) }
 Log 'sysprep: resealed, shutting down'
 $port.Close()
 Stop-Computer -Force

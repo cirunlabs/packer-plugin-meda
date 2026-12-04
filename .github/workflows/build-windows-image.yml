@@ -3,8 +3,8 @@ name: Build and Push Windows Image
 # Builds images/windows-server-2025 with Packer and the meda-iso source:
 # unattended Windows install under QEMU, import into meda, smoke boot over
 # SSH, push to GHCR as <owner>/meda-windows-server-2025:eval-<UTC date>.
-# Kept apart from build-images.yml: it needs QEMU/OVMF, a meda build with
-# Windows guest support and about 1.5 hours.
+# Kept apart from build-images.yml: it needs QEMU/OVMF, a meda release with
+# Windows guest support and about an hour.
 
 on:
   push:
@@ -29,14 +29,10 @@ env:
   IMAGE_NAMESPACE: ${{ github.repository_owner }}
   PACKER_VERSION: 1.10.0
   PACKER_SHA256: a8442e7041db0a7db48f468e353ee07fa6a7b35276ec62f60813c518ca3296c1
-  # meda with Windows guest support (create-image --from-disk --os). No
-  # meda release has it yet; switch to a release + sha256 once one does.
-  MEDA_REPOSITORY: cirunlabs/meda
-  MEDA_COMMIT: a114515aae8831f3f10a316023a4a50f88a59c7c
-  # rustup-init from the official archive, to build meda: the runner image
-  # has no Rust. The sha256 is the one published next to the binary.
-  RUSTUP_VERSION: 1.29.3
-  RUSTUP_SHA256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+  # The first meda release with Windows guest support (create-image
+  # --from-disk --os). The sha256 is the release's own checksum.
+  MEDA_VERSION: v0.6.0
+  MEDA_SHA256: ce6621d2d9c42e1ee528f0e15ed4ea37a7910bbb14779b7abf84b0ed9d72c1a6
 
 jobs:
   build:
@@ -49,14 +45,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          persist-credentials: false
-
-      - name: Checkout meda
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          repository: ${{ env.MEDA_REPOSITORY }}
-          ref: ${{ env.MEDA_COMMIT }}
-          path: meda-src
           persist-credentials: false
 
       - name: Set up Go
@@ -75,28 +63,15 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf genisoimage iptables curl jq unzip \
-            build-essential pkg-config libssl-dev
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf genisoimage iptables curl jq unzip
 
-      - name: Install rustup
+      - name: Install meda
         run: |
-          curl -fsSL --proto '=https' --tlsv1.2 \
-            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" -o rustup-init
-          echo "${RUSTUP_SHA256}  rustup-init" | sha256sum -c -
-          chmod +x rustup-init
-          ./rustup-init -y --no-modify-path --profile minimal --default-toolchain none
-          rm rustup-init
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      # rust-toolchain.toml pins the toolchain; Cargo.lock pins every crate
-      # by checksum and --locked refuses to change it.
-      - name: Build meda
-        working-directory: meda-src
-        run: |
-          rustup set profile minimal
-          rustup toolchain install --no-self-update
-          cargo build --release --locked --bin meda
-          install -m 0755 target/release/meda "$RUNNER_TEMP/meda"
+          curl -fsSL "https://github.com/cirunlabs/meda/releases/download/${MEDA_VERSION}/meda_Linux_x86_64.tar.gz" -o meda.tar.gz
+          echo "${MEDA_SHA256}  meda.tar.gz" | sha256sum -c -
+          tar -xzf meda.tar.gz meda
+          install -m 0755 meda "$RUNNER_TEMP/meda"
+          rm meda meda.tar.gz
           "$RUNNER_TEMP/meda" --version
 
       - name: Install Packer
