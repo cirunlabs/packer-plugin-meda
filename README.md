@@ -163,6 +163,17 @@ source "meda-vm" "automated" {
 
 The `ubuntu-base` and `ubuntu-gpu` images ship the GitHub Actions runner (version set by the `runner_version` variable) at `/home/runnerx/actions-runner`, owned by user `runnerx`. It is not registered: each job runs `config.sh` with its own token, so jobs skip the runner download.
 
+## Installing an OS from ISO (`meda-iso`)
+
+The `meda-iso` source builds an image that has no meda base image, such as Windows:
+
+1. Installs the OS from ISO images under QEMU + OVMF in `stage` blocks. Each stage is one boot with a fresh config CD (`config_files`, `config_download`, `config_values`, and on chosen stages the `answer_file` with a random one-time `@ADMIN_PASSWORD@`). The stage ends when the guest prints `meda-setup: <marker>` on its serial port and powers off.
+2. Imports the sealed disk with `meda create-image --from-disk --os <guest_os>`.
+3. Boots it once under meda and connects over SSH; provisioners run against this VM as checks.
+4. Deletes that VM and pushes the sealed disk. The booted VM is never captured: its first boot adds a user and an SSH key that must not end up in the image.
+
+A stage fails as soon as neither its serial log nor its screen changes for `stall_timeout` (default 90s), and keeps a screenshot and the serial logs in `output_directory`. Every download needs a `sha256:` checksum; a `url` may be a local `file://` copy. Needs KVM, `qemu-system-x86_64`, `qemu-img`, `genisoimage` and OVMF. `images/windows-server-2025` is the reference template.
+
 ## Pro Tips
 
 **🔥 Speed up builds**: Use `user_data_file` for cloud-init instead of shell provisioners for system setup.

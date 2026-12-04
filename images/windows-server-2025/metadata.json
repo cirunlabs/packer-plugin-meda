@@ -1,0 +1,24 @@
+{
+  "name": "windows-server-2025",
+  "image_name": "meda-windows-server-2025",
+  "description": "Windows Server 2025 Evaluation (Server Core) for meda: OpenSSH, Cloudbase-Init, virtio-win drivers, GitHub Actions runner and CI tools",
+  "version": "1.0.0",
+  "base_image": "Windows Server 2025 Evaluation ISO 26100.1742",
+  "features": [
+    "Unattended install under QEMU + OVMF, sealed with sysprep",
+    "virtio-win 0.1.302 drivers (viostor, NetKVM, viorng, vioserial, Balloon)",
+    "OpenSSH Server, key login for cirun (an administrator) set by meda at boot",
+    "Cloudbase-Init 1.1.9 reading meda's NoCloud seed (user, key, static IP)",
+    "COM1 handed to the Windows emergency console (EMS/SAC)",
+    "GitHub Actions runner 2.338.2 at C:\\actions-runner (unregistered)",
+    "PortableGit 2.56.1, PowerShell 7.7.0, zstd 1.5.7, curl 8.23.0, Go 1.26.11 in the runner tool cache",
+    "RDP, WinRM and file sharing off"
+  ],
+  "vm_requirements": {
+    "memory": "4G",
+    "cpus": 2,
+    "disk": "40G"
+  },
+  "registry": "ghcr.io",
+  "build_time_estimate": "10-15 minutes on a KVM host"
+}
