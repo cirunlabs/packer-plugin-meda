@@ -18,15 +18,15 @@ func fakeQMP(t *testing.T, reply func(cmd map[string]any) string) (string, <-cha
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	got := make(chan map[string]any, 16)
 	go func() {
 		c, err := l.Accept()
 		if err != nil {
 			return
 		}
-		defer c.Close()
-		c.Write([]byte(`{"QMP": {"version": {}, "capabilities": []}}` + "\n"))
+		defer func() { _ = c.Close() }()
+		_, _ = c.Write([]byte(`{"QMP": {"version": {}, "capabilities": []}}` + "\n"))
 		r := bufio.NewReader(c)
 		for {
 			line, err := r.ReadBytes('\n')
@@ -35,11 +35,11 @@ func fakeQMP(t *testing.T, reply func(cmd map[string]any) string) (string, <-cha
 				return
 			}
 			var cmd map[string]any
-			json.Unmarshal(line, &cmd)
+			_ = json.Unmarshal(line, &cmd)
 			got <- cmd
 			// An unrelated event first, as QEMU may send one at any time.
-			c.Write([]byte(`{"event": "RTC_CHANGE", "data": {}}` + "\n"))
-			c.Write([]byte(reply(cmd) + "\n"))
+			_, _ = c.Write([]byte(`{"event": "RTC_CHANGE", "data": {}}` + "\n"))
+			_, _ = c.Write([]byte(reply(cmd) + "\n"))
 		}
 	}()
 	return sock, got
@@ -51,7 +51,7 @@ func TestQMPScreendumpWritesPNG(t *testing.T) {
 		if cmd["execute"] == "screendump" {
 			args := cmd["arguments"].(map[string]any)
 			// 2x1 binary PPM: one red, one blue pixel.
-			os.WriteFile(args["filename"].(string), append([]byte("P6\n2 1\n255\n"), 255, 0, 0, 0, 0, 255), 0o600)
+			_ = os.WriteFile(args["filename"].(string), append([]byte("P6\n2 1\n255\n"), 255, 0, 0, 0, 0, 255), 0o600)
 		}
 		return `{"return": {}}`
 	})

@@ -186,7 +186,7 @@ func (s *stepInstallStages) writeConfigCD(ctx context.Context, c *ISOConfig, cd 
 		return "", err
 	}
 	// The staging dir may hold the one-time build password.
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	if err := cd.stage(dir, st.Name, st.IncludeAnswerFile); err != nil {
 		return "", err
 	}
@@ -352,7 +352,7 @@ func importArgs(c *ISOConfig, raw string) []string {
 func (s *stepImportDisk) Cleanup(state multistep.StateBag) {
 	_, cancelled := state.GetOk(multistep.StateCancelled)
 	_, halted := state.GetOk(multistep.StateHalted)
-	if s.imported == "" || !(cancelled || halted) {
+	if s.imported == "" || (!cancelled && !halted) {
 		return
 	}
 	c := state.Get("iso_config").(*ISOConfig)
@@ -468,7 +468,7 @@ func tcpOpen(host string, port int) bool {
 	if err != nil {
 		return false
 	}
-	conn.Close()
+	_ = conn.Close()
 	return true
 }
 

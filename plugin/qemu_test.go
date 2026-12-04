@@ -54,7 +54,7 @@ func TestQemuArgsAttachCDROMsInOrder(t *testing.T) {
 	a := strings.Index(cmd, "file=/dl/win.iso,media=cdrom,readonly=on")
 	b := strings.Index(cmd, "file=/dl/virtio.iso,media=cdrom,readonly=on")
 	c := strings.Index(cmd, "file=/b/config-configure.iso,media=cdrom,readonly=on")
-	if a < 0 || b < 0 || c < 0 || !(a < b && b < c) {
+	if a < 0 || b < 0 || c < 0 || a >= b || b >= c {
 		t.Fatalf("CD-ROMs missing or out of order: %s", cmd)
 	}
 }

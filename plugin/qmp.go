@@ -32,11 +32,11 @@ func qmpDial(sock string) (*qmpConn, error) {
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 	q := &qmpConn{c: c, r: bufio.NewReader(c)}
 	if _, err := q.r.ReadBytes('\n'); err != nil { // greeting
-		c.Close()
+		_ = c.Close()
 		return nil, err
 	}
 	if err := q.run("qmp_capabilities", nil); err != nil {
-		c.Close()
+		_ = c.Close()
 		return nil, err
 	}
 	return q, nil
@@ -82,7 +82,7 @@ func qmpPressEnter(sock string) error {
 	if err != nil {
 		return err
 	}
-	defer q.c.Close()
+	defer func() { _ = q.c.Close() }()
 	return q.run("send-key", map[string]any{"keys": []map[string]string{{"type": "qcode", "data": "ret"}}})
 }
 
@@ -90,7 +90,7 @@ func qmpPressEnter(sock string) error {
 // anything changed.
 func qmpScreenHash(sock, scratch string) (string, error) {
 	ppm := scratch + ".ppm"
-	defer os.Remove(ppm)
+	defer func() { _ = os.Remove(ppm) }()
 	if err := qmpScreendump(sock, ppm); err != nil {
 		return "", err
 	}
@@ -105,7 +105,7 @@ func qmpScreenHash(sock, scratch string) (string, error) {
 // qmpScreenshot saves the current screen as a PNG.
 func qmpScreenshot(sock, pngPath string) error {
 	ppm := pngPath + ".ppm"
-	defer os.Remove(ppm)
+	defer func() { _ = os.Remove(ppm) }()
 	if err := qmpScreendump(sock, ppm); err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func qmpScreendump(sock, path string) error {
 	if err != nil {
 		return err
 	}
-	defer q.c.Close()
+	defer func() { _ = q.c.Close() }()
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -173,7 +173,7 @@ func ppmToPNG(src, dst string) error {
 		return err
 	}
 	if err := png.Encode(f, img); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
