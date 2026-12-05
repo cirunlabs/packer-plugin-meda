@@ -13,7 +13,23 @@ type qemuVM struct {
 	CDROMs   []string
 	Serial   string
 	QMP      string
+	// Blank is a file of handoverSize zero bytes (see handoverAddr).
+	Blank string
 }
+
+// OVMF built from edk2-stable202511 takes whatever is in RAM in these two
+// pages for a memory map and settings handed over by whoever created the
+// VM. Nothing is handed over here, but QEMU keeps RAM across a guest
+// reboot, and the firmware does not keep these pages for itself. What the
+// Windows installer left there made the firmware report memory that does
+// not exist, and the install looped in the boot manager, about once in 90
+// installs. Fixed in edk2-stable202602 (commit e4f99a8554). QEMU writes a
+// loader blob into RAM at every reset, before the firmware runs, so the
+// pages are as empty as on a cold start.
+const (
+	handoverAddr = 0x812000
+	handoverSize = 0x2000
+)
 
 // qemuArgs builds the QEMU command line, as test-on-kvm-host.sh in meda
 // runs it. The devices match cloud-hypervisor's (modern-only virtio-blk
@@ -35,6 +51,7 @@ func qemuArgs(vm qemuVM) []string {
 	return append(args,
 		"-netdev", "user,id=n0,restrict=on",
 		"-device", "virtio-net-pci,netdev=n0,disable-legacy=on",
+		"-device", fmt.Sprintf("loader,addr=0x%x,file=%s,force-raw=on", handoverAddr, vm.Blank),
 		"-vga", "std", "-serial", "file:"+vm.Serial, "-display", "none",
 		"-qmp", "unix:"+vm.QMP+",server=on,wait=off",
 	)
