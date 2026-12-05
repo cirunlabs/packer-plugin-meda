@@ -163,6 +163,10 @@ func (s *stepInstallStages) Run(ctx context.Context, state multistep.StateBag) m
 	if err := copyFile(c.OVMFVars, vars); err != nil {
 		return halt(state, fmt.Errorf("copy OVMF vars: %w", err))
 	}
+	blank := filepath.Join(out, "handover.zero")
+	if err := os.WriteFile(blank, make([]byte, handoverSize), 0o600); err != nil {
+		return halt(state, err)
+	}
 
 	cd := configCD{
 		Files:          c.ConfigFiles,
@@ -205,6 +209,7 @@ func (s *stepInstallStages) Run(ctx context.Context, state multistep.StateBag) m
 			Disk: disk, Format: format, CDROMs: append(cdroms, iso),
 			Serial: filepath.Join(out, "serial-"+st.Name+".log"),
 			QMP:    sock,
+			Blank:  blank,
 		}
 		if err := s.runStage(ctx, ui, c, st, vm); err != nil {
 			return halt(state, fmt.Errorf("stage %s: %w", st.Name, err))
@@ -354,7 +359,7 @@ func (s *stepInstallStages) Cleanup(state multistep.StateBag) {
 	if !ok {
 		return
 	}
-	for _, pat := range []string{"*.raw", "*.qcow2", "*.iso", "vars.fd", "screen-now*", "config-*"} {
+	for _, pat := range []string{"*.raw", "*.qcow2", "*.iso", "vars.fd", "handover.zero", "screen-now*", "config-*"} {
 		matches, _ := filepath.Glob(filepath.Join(out.(string), pat))
 		for _, m := range matches {
 			_ = os.RemoveAll(m)
